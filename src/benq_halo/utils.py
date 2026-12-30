@@ -82,8 +82,9 @@ def parse_raw_packet(payload, split=False):
     # Split buffer to two packets
     packet1 = parse_one_packet(payload[:14])
     packet2 = None
-    packet2_start_position = payload[14:].find(bytearray(HALO2_ADDRESS[::-1])) + 18
-    if packet2_start_position:
+    address_position = payload[14:].find(bytearray(HALO2_ADDRESS[::-1]))
+    if address_position >= 0:
+        packet2_start_position = address_position + 18
         if (packet2_start_position + 14) <= len(payload):
             packet2 = parse_one_packet(payload[packet2_start_position:packet2_start_position + 14])
     return packet1, packet2
@@ -94,7 +95,7 @@ def create_cycling_pid():
             yield i
 
 def compile_packet(pid, payload):
-    pcf = 0x50 | (pid << 2)
+    pcf = 0x50 | (pid << 1)
     pkt_buffer = bytearray([pcf]) + bytearray(payload) + bytearray([0x00])
     shift_right(pkt_buffer)
     crc = crc16(bytearray(HALO2_ADDRESS[::-1]) + pkt_buffer)
@@ -102,17 +103,38 @@ def compile_packet(pid, payload):
     shift_right(pkt_buffer)
     return pkt_buffer
 
+def is_crc_valid(address, packet):
+    # The packet is 9 bits PCF + 10 bytes payload + 2 bytes CRC, the rest of the last byte is not in use
+    packet[13] &= 0b10000000
+    crc = crc16(address + packet)
+    shift_left(packet)
+    return int.from_bytes(packet[11:13], 'big') == crc
+
 def extract_address(payload):
+    """
+    Searches the answer from the lamp: preamble (1 byte), address (4 bytes), PCF (9 bits), payload (10 bytes), CRC (2 bytes).
+    It can start at any bit, because it depends on the delay before the lamp answers, so all 8 bit shifts are checked.
+    """
     # Check if payload has some data
     if (not payload) or (payload == bytearray(b"\x00" * len(payload))):
         return None
-    shift_right(payload)
-    preamble_position = payload[4:10].find(bytearray([0xAA])) + 4
-    if (not preamble_position) or (preamble_position + 5) > len(payload):
-        preamble_position = payload[4:10].find(bytearray([0x55])) + 4
-    if (not preamble_position) or (preamble_position + 5) > len(payload):
-        return None
-    if (payload[preamble_position + 5] & 0b11111100) != 0x28:
-        return None
+    payload = bytearray(payload)
+    length = len(payload)
+    has_crc = length > 19
+    end = (length - 18) if has_crc else min(10, length - 5)
 
-    return payload[preamble_position + 1: preamble_position + 5]
+    shift_right(payload) # The most common position, so it's checked first
+    for _ in range(8):
+        for pos in range(3, end):
+            # PCF: payload length is 10
+            if (payload[pos + 5] & 0b11111100) != 0x28:
+                continue
+            address = payload[pos + 1: pos + 5]
+            if has_crc:
+                if is_crc_valid(address, payload[pos + 5: pos + 19]):
+                    return address
+            # The buffer is too short to check CRC, so check the preamble: 0xAA if the first bit of the address is 1, otherwise 0x55
+            elif payload[pos] == (0xAA if address[0] & 0x80 else 0x55):
+                return address
+        shift_left(payload)
+    return None

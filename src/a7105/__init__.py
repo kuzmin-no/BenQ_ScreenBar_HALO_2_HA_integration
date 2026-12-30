@@ -124,7 +124,7 @@ class a7105:
         self.write_reg(REG_TXTEST, 0x17) # Power: max 1 dbm = 0x17, 0 dbm = 0x0F, -10 dbm = 0x0B
         self.write_reg(REG_DATARATE, 0x03) # Data rate 125 Kbps
         self.write_reg(REG_CODE1, 0x04) # 1 byte preamble and 4 bytes ID code
-        self.write_reg(REG_CODE2, 0x10) # preamble detection -> 0 bits, ID code error tolerance -> 0
+        self.write_reg(REG_CODE2, 0x15) # preamble detection -> 4 bits, ID code error tolerance -> 1 bit
         self.write_reg(REG_ID_DATA, HALO2_ADDRESS[::-1]) # ID code / address
         self.write_reg(REG_GPIO2, 0x01) # WTR
         self.write_reg(REG_RX_DEM, 0x27) # DCM to minimum
@@ -158,7 +158,7 @@ class a7105:
         print("Starting VCO Bank Calibration...")
 
         if_cal = self.read_reg(REG_SBCAL1) & 0b11110111 # MVBS = 0
-        self.write_reg(REG_IF_CAL, if_cal)
+        self.write_reg(REG_SBCAL1, if_cal)
         self.write_strobe(STROBE_PLL)
 
         cal_reg = self.read_reg(REG_CALC) | 0b00000010 # VBC = 1
